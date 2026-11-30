@@ -281,6 +281,16 @@ def collect_polymarket(snapshot: datetime) -> list[list[Any]]:
             if error:
                 errors.add(token)
 
+    # Settled team futures stop trading. Their last price can fall outside the
+    # history window; use a final payout only from metadata already available
+    # at the requested time, never a later resolution when backfilling.
+    for market in market_list:
+        token = str(market["_yes_token"])
+        if market["_event_slug"] in POLYMARKET_EVENTS[:14]:
+            point = resolved_polymarket_point(market, target_epoch)
+            if point:
+                history[token] = point
+
     if errors:
         raise RuntimeError(f"Polymarket history requests failed for {len(errors)} markets; no workbook was written.")
 
@@ -308,6 +318,25 @@ def collect_polymarket(snapshot: datetime) -> list[list[Any]]:
         }
         rows.append([values[column] for column in POLYMARKET_COLUMNS])
     return rows
+
+
+def resolved_polymarket_point(market: dict[str, Any], target_epoch: int) -> dict[str, Any] | None:
+    if not market.get("closed") or market.get("umaResolutionStatus") != "resolved":
+        return None
+    closed = parse_iso(market.get("closedTime"), float("inf"))
+    updated = parse_iso(market.get("updatedAt"), float("inf"))
+    observed = max(closed, updated)
+    if observed > target_epoch:
+        return None
+    outcomes = parse_array(market.get("outcomes"))
+    prices = parse_array(market.get("outcomePrices"))
+    yes_index = next((i for i, outcome in enumerate(outcomes) if str(outcome).lower() == "yes"), None)
+    if yes_index is None or yes_index >= len(prices):
+        return None
+    price = number(prices[yes_index])
+    if price not in (0, 1):
+        return None
+    return {"t": int(observed), "p": price}
 
 
 def node_binary() -> str:

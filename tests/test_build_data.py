@@ -96,6 +96,39 @@ class SourceHistoryTests(unittest.TestCase):
         ])
         build.validate_partial_snapshots([])
 
+    def test_settled_polymarket_price_requires_historical_metadata(self):
+        market = {'closed': True, 'umaResolutionStatus': 'resolved',
+                  'closedTime': '2026-11-22T23:00:00Z', 'updatedAt': '2026-11-23T00:00:00Z',
+                  'outcomes': '["No", "Yes"]', 'outcomePrices': '["1", "0"]'}
+        target = int(collector.parse_snapshot_time('2026-11-30T11:00').timestamp())
+        self.assertEqual(collector.resolved_polymarket_point(market, target),
+                         {'t': 1795392000, 'p': 0})
+        before_resolution = int(collector.parse_snapshot_time('2026-11-22T17:00').timestamp())
+        self.assertIsNone(collector.resolved_polymarket_point(market, before_resolution))
+        for override in ({'updatedAt': '2026-12-01T00:00:00Z'}, {'updatedAt': None},
+                         {'umaResolutionStatus': 'proposed'}, {'closed': False},
+                         {'outcomePrices': '["0.5", "0.5"]'}):
+            with self.subTest(override=override):
+                self.assertIsNone(collector.resolved_polymarket_point({**market, **override}, target))
+
+    def test_collector_uses_settlement_after_history_stops(self):
+        market = {'id': 'settled-market', '_yes_token': 'settled-token',
+                  '_event_slug': 'pro-football-afc-east-champion',
+                  '_event_title': 'Pro Football: AFC East Champion',
+                  'groupItemTitle': 'Miami Dolphins', 'closed': True,
+                  'umaResolutionStatus': 'resolved', 'closedTime': '2026-11-22T23:00:00Z',
+                  'updatedAt': '2026-11-23T00:00:00Z',
+                  'outcomes': '["Yes", "No"]', 'outcomePrices': '["0", "1"]'}
+        with patch.object(collector, 'POLYMARKET_EVENTS', ['pro-football-afc-east-champion']), \
+                patch.object(collector, 'fetch_polymarket_event', return_value=[market]), \
+                patch.object(collector, 'fetch_polymarket_history', return_value=('settled-token', None, None)):
+            rows = collector.collect_polymarket(collector.parse_snapshot_time('2026-11-30T11:00'))
+        self.assertEqual(len(rows), 1)
+        row = dict(zip(collector.POLYMARKET_COLUMNS, rows[0]))
+        self.assertEqual(row['data_status'], 'ok')
+        self.assertEqual(row['price'], 0)
+        self.assertEqual(row['observed_at_utc'], '2026-11-23T00:00:00Z')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -72,6 +72,11 @@ The build rejects missing or empty Kalshi sheets so future updates cannot silent
 drop Kalshi. Both prices are required for Average; missing observations stay blank (never zero
 or filled forward). Source-only markets appear in their respective source mode.
 
+Settled Polymarket team futures use the final zero or one payout when the market
+is resolved and both its closure and metadata update occurred by the snapshot
+time. This preserves eliminated teams after trading history stops. Historical
+snapshots never use settlement metadata updated after their requested time.
+
 All existing snapshot workbooks are rebuilt, so Kalshi history starts at the same
 September 10, 2026 snapshot as Polymarket. Markets that opened later retain gaps.
 The saved Kalshi sheets do not include division markets. Matching uses explicit
