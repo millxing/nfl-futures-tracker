@@ -139,6 +139,21 @@ def candle_value(candle: dict[str, Any] | None, group: str, key: str) -> float |
     return number(nested.get(key))
 
 
+def resolved_kalshi_point(market: dict[str, Any], target_epoch: int) -> dict[str, Any] | None:
+    if market.get("status") not in ("settled", "finalized") or market.get("result") not in ("yes", "no"):
+        return None
+    settled = parse_iso(market.get("settlement_ts"), float("inf"))
+    updated = parse_iso(market.get("updated_time"), float("inf"))
+    observed = max(settled, updated)
+    if observed > target_epoch:
+        return None
+    price = number(market.get("settlement_value_dollars"))
+    expected = 1 if market["result"] == "yes" else 0
+    if price != expected:
+        return None
+    return {"t": int(observed), "p": price}
+
+
 def fetch_kalshi_series(series_ticker: str, target_epoch: int) -> list[dict[str, Any]]:
     try:
         metadata = request_json(f"{KALSHI_API}/series/{urllib.parse.quote(series_ticker)}")
@@ -155,7 +170,10 @@ def fetch_kalshi_series(series_ticker: str, target_epoch: int) -> list[dict[str,
         for market in payload.get("markets", []):
             opened = parse_iso(market.get("open_time") or market.get("created_time"), 0)
             closed = parse_iso(market.get("close_time") or market.get("expiration_time"), float("inf"))
-            if opened <= target_epoch < closed:
+            # Include settled contracts only for the tracked 2026 season.
+            resolved = (str(market.get("event_ticker", "")).endswith("-27")
+                        and resolved_kalshi_point(market, target_epoch) is not None)
+            if opened <= target_epoch and (target_epoch < closed or resolved):
                 markets.append({**market, "_series_ticker": series_ticker, "_series_title": series_title})
         cursor = payload.get("cursor") or ""
         if not cursor:
@@ -174,8 +192,9 @@ def collect_kalshi(snapshot: datetime) -> list[list[Any]]:
 
     candles: dict[str, dict[str, Any] | None] = {}
     market_list = sorted(markets.values(), key=lambda market: (market["_series_ticker"], market.get("yes_sub_title") or ""))
-    for start in range(0, len(market_list), 60):
-        chunk = market_list[start : start + 60]
+    trading_markets = [market for market in market_list if resolved_kalshi_point(market, target_epoch) is None]
+    for start in range(0, len(trading_markets), 60):
+        chunk = trading_markets[start : start + 60]
         payload = request_json(f"{KALSHI_API}/markets/candlesticks", {
             "market_tickers": ",".join(market["ticker"] for market in chunk),
             "start_ts": target_epoch - 60,
@@ -192,10 +211,13 @@ def collect_kalshi(snapshot: datetime) -> list[list[Any]]:
     rows: list[list[Any]] = []
     for market in market_list:
         candle = candles.get(market["ticker"])
-        observed_epoch = int(candle["end_period_ts"]) if candle else None
+        settlement = resolved_kalshi_point(market, target_epoch)
+        observed_epoch = settlement["t"] if settlement else int(candle["end_period_ts"]) if candle else None
         bid = candle_value(candle, "yes_bid", "close_dollars")
         ask = candle_value(candle, "yes_ask", "close_dollars")
         midpoint = (bid + ask) / 2 if bid is not None and ask is not None else None
+        if settlement:
+            midpoint = settlement["p"]
         last = candle_value(candle, "price", "close_dollars")
         if last is None:
             last = candle_value(candle, "price", "previous_dollars")
@@ -208,7 +230,7 @@ def collect_kalshi(snapshot: datetime) -> list[list[Any]]:
             "series_ticker": market["_series_ticker"], "series_title": market["_series_title"],
             "ticker": market.get("ticker"), "event_ticker": market.get("event_ticker"),
             "market_title": market.get("title"), "outcome": market.get("yes_sub_title"),
-            "data_status": "ok" if candle else "no_candlestick", "yes_bid": bid, "yes_ask": ask,
+            "data_status": "ok" if candle or settlement else "no_candlestick", "yes_bid": bid, "yes_ask": ask,
             "midpoint": midpoint, "last_trade_price": last, "minute_volume": number((candle or {}).get("volume_fp")),
             "open_interest": number((candle or {}).get("open_interest_fp")),
             "market_open_time": market.get("open_time"), "market_close_time": market.get("close_time"),

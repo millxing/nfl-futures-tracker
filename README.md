@@ -77,6 +77,11 @@ is resolved and both its closure and metadata update occurred by the snapshot
 time. This preserves eliminated teams after trading history stops. Historical
 snapshots never use settlement metadata updated after their requested time.
 
+Finalized Kalshi contracts for the tracked season also remain in the snapshot.
+After settlement, their price is the verified payout, recorded in the midpoint
+column; bid, ask, and last-trade fields stay blank. Both the settlement and its
+metadata update must precede the requested snapshot time.
+
 All existing snapshot workbooks are rebuilt, so Kalshi history starts at the same
 September 10, 2026 snapshot as Polymarket. Markets that opened later retain gaps.
 The saved Kalshi sheets do not include division markets. Matching uses explicit

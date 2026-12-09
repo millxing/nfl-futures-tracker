@@ -129,6 +129,45 @@ class SourceHistoryTests(unittest.TestCase):
         self.assertEqual(row['price'], 0)
         self.assertEqual(row['observed_at_utc'], '2026-11-23T00:00:00Z')
 
+    def test_kalshi_settlement_requires_final_result_and_historical_metadata(self):
+        market = {'status': 'finalized', 'result': 'no', 'settlement_value_dollars': '0.0000',
+                  'settlement_ts': '2026-12-07T21:21:44Z', 'updated_time': '2026-12-07T21:21:45Z'}
+        target = int(collector.parse_snapshot_time('2026-12-08T01:00').timestamp())
+        point = collector.resolved_kalshi_point(market, target)
+        self.assertEqual(point['p'], 0)
+        self.assertLess(point['t'], target)
+        for override in ({'status': 'closed'}, {'result': ''}, {'settlement_value_dollars': '1'},
+                         {'settlement_ts': None}, {'updated_time': None},
+                         {'updated_time': '2026-12-09T00:00:00Z'}):
+            with self.subTest(override=override):
+                self.assertIsNone(collector.resolved_kalshi_point({**market, **override}, target))
+        self.assertIsNone(collector.resolved_kalshi_point(
+            market, int(collector.parse_snapshot_time('2026-12-03T20:00').timestamp())))
+        self.assertEqual(collector.resolved_kalshi_point(
+            {**market, 'result': 'yes', 'settlement_value_dollars': '1.0000'}, target)['p'], 1)
+
+    def test_kalshi_collector_retains_settled_current_season_only(self):
+        market = {'ticker': 'KXSB-27-MIA', 'event_ticker': 'KXSB-27', 'status': 'finalized',
+                  'result': 'no', 'settlement_value_dollars': '0.0000', 'yes_sub_title': 'Miami',
+                  'open_time': '2026-07-01T00:00:00Z', 'close_time': '2026-12-07T21:13:00Z',
+                  'settlement_ts': '2026-12-07T21:21:44Z', 'updated_time': '2026-12-07T21:21:45Z'}
+        previous_season = {**market, 'ticker': 'KXSB-26-MIA', 'event_ticker': 'KXSB-26'}
+        def response(url, query=None):
+            if '/series/' in url:
+                return {'series': {'title': 'Super Bowl'}}
+            self.assertTrue(url.endswith('/markets'))
+            return {'markets': [market, previous_season]}
+        with patch.object(collector, 'KALSHI_SERIES', ['KXSB']), \
+                patch.object(collector, 'request_json', side_effect=response):
+            rows = collector.collect_kalshi(collector.parse_snapshot_time('2026-12-08T01:00'))
+        self.assertEqual(len(rows), 1)
+        row = dict(zip(collector.KALSHI_COLUMNS, rows[0]))
+        self.assertEqual(row['ticker'], 'KXSB-27-MIA')
+        self.assertEqual(row['data_status'], 'ok')
+        self.assertEqual(row['midpoint'], 0)
+        self.assertIsNone(row['yes_bid'])
+        self.assertIsNone(row['yes_ask'])
+
 
 if __name__ == '__main__':
     unittest.main()
