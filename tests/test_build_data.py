@@ -5,6 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 import sys
 
+from openpyxl import Workbook
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import build_data as build
@@ -75,6 +77,21 @@ class SourceHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'polymarket.*MVP'):
             build.validate_coverage(rows, 'test')
 
+    def test_team_other_does_not_count_as_a_team(self):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = build.SHEET
+        sheet.append(['Title'])
+        sheet.append(['Created'])
+        sheet.append(['market_id', 'event_title', 'outcome', 'market_question', 'price', 'data_status'])
+        division = 'Pro Football: NFC West Champion'
+        sheet.append(['1', division, 'Other', 'Another team?', 0, 'ok'])
+        sheet.append(['2', division, 'Seattle Seahawks', 'Seattle?', 0, 'ok'])
+        sheet.append(['3', 'Pro Football: 2026 MVP Winner', 'Other', 'Another player?', 0.01, 'ok'])
+
+        with patch.object(build, 'load_workbook', return_value=workbook):
+            self.assertEqual(set(build.read_snapshot('snapshot.xlsx')), {'2', '3'})
+
     def test_aliases(self):
         for a, b in [('Pat Surtain', 'Patrick Surtain II'), ('Kenneth Walker', 'Kenneth Walker III'),
                      ('C.J. Stroud', 'CJ Stroud'), ('Jaxson Smith-Njigba', 'Jaxon Smith-Njigba')]:
@@ -110,6 +127,20 @@ class SourceHistoryTests(unittest.TestCase):
                          {'outcomePrices': '["0.5", "0.5"]'}):
             with self.subTest(override=override):
                 self.assertIsNone(collector.resolved_polymarket_point({**market, **override}, target))
+
+    def test_polymarket_history_uses_latest_observation_at_snapshot_time(self):
+        target = 1797314400
+        points = [
+            {'timestamp': target - 17, 'price': 0.975},
+            {'timestamp': target + 1, 'price': 0.98},
+        ]
+        with patch.object(collector, 'request_json', return_value={'data': points}) as request:
+            self.assertEqual(collector.fetch_polymarket_history('123', target),
+                             ('123', {'t': target - 17, 'p': 0.975}, None))
+            request.assert_called_once_with('https://data-api.polymarket.com/v2/prices-history',
+                                            {'token_id': '123', 'as_of': target}, attempts=4)
+            request.return_value = {'data': [{'timestamp': target - 7 * 86400 - 1, 'price': 0.5}]}
+            self.assertEqual(collector.fetch_polymarket_history('123', target), ('123', None, None))
 
     def test_collector_uses_settlement_after_history_stops(self):
         market = {'id': 'settled-market', '_yes_token': 'settled-token',

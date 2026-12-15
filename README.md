@@ -72,6 +72,10 @@ The build rejects missing or empty Kalshi sheets so future updates cannot silent
 drop Kalshi. Both prices are required for Average; missing observations stay blank (never zero
 or filled forward). Source-only markets appear in their respective source mode.
 
+Starting with Week 14, Polymarket prices come from the Data API v2 point-in-time
+endpoint. It returns the latest observation at or before the snapshot. The
+collector accepts a trading observation up to seven days old.
+
 Settled Polymarket team futures use the final zero or one payout when the market
 is resolved and both its closure and metadata update occurred by the snapshot
 time. This preserves eliminated teams after trading history stops. Historical

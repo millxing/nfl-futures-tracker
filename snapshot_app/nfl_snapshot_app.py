@@ -29,7 +29,7 @@ DATA_DIR = ROOT.parent / "snapshots"
 BUILDER = ROOT / "build_snapshot_workbook.mjs"
 KALSHI_API = "https://external-api.kalshi.com/trade-api/v2"
 POLY_GAMMA = "https://gamma-api.polymarket.com"
-POLY_CLOB = "https://clob.polymarket.com"
+POLY_DATA = "https://data-api.polymarket.com"
 EASTERN = ZoneInfo("America/New_York")
 
 KALSHI_SERIES = [
@@ -266,21 +266,17 @@ def fetch_polymarket_event(slug: str, target_epoch: int) -> list[dict[str, Any]]
 
 
 def fetch_polymarket_history(token: str, target_epoch: int) -> tuple[str, dict[str, Any] | None, str | None]:
-    received_response = False
-    last_error: str | None = None
-    for seconds, fidelity in ((3600, 1), (86400, 15), (7 * 86400, 60)):
-        try:
-            payload = request_json(f"{POLY_CLOB}/prices-history", {
-                "market": token, "startTs": target_epoch - seconds, "endTs": target_epoch, "fidelity": fidelity,
-            }, attempts=4)
-            received_response = True
-            eligible = [point for point in payload.get("history", []) if int(point.get("t", 0)) <= target_epoch]
-            point = max(eligible, key=lambda item: int(item.get("t", 0)), default=None)
-            if point:
-                return token, point, None
-        except RuntimeError as error:
-            last_error = str(error)
-    return token, None, None if received_response else last_error
+    try:
+        payload = request_json(f"{POLY_DATA}/v2/prices-history", {
+            "token_id": token, "as_of": target_epoch,
+        }, attempts=4)
+    except RuntimeError as error:
+        return token, None, str(error)
+
+    earliest = target_epoch - 7 * 86400
+    eligible = [point for point in payload["data"] if earliest <= point["timestamp"] <= target_epoch]
+    point = max(eligible, key=lambda item: item["timestamp"], default=None)
+    return token, {"t": point["timestamp"], "p": point["price"]} if point else None, None
 
 
 def collect_polymarket(snapshot: datetime) -> list[list[Any]]:

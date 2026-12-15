@@ -189,14 +189,16 @@ def read_snapshot(path):
     for row in rows:
         if row is None or row[idx["market_id"]] is None:
             continue
-        if str(row[idx["event_title"]]).strip() in EXCLUDED_SERIES:
+        series = str(row[idx["event_title"]]).strip()
+        name = str(row[idx["outcome"]]).strip()
+        if series in EXCLUDED_SERIES or (series in TEAM_SERIES and name == "Other"):
             continue
         mid = str(row[idx["market_id"]])
         price = row[idx["price"]]
         status = row[idx["data_status"]]
         out[mid] = {
-            "series": str(row[idx["event_title"]]).strip(),
-            "name": str(row[idx["outcome"]]).strip(),
+            "series": series,
+            "name": name,
             "question": str(row[idx["market_question"]]).strip(),
             "price": round(float(price) * 100, 1)
             if status == "ok" and price is not None
